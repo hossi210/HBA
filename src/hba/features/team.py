@@ -110,7 +110,9 @@ FORM_COLS = [
 ]
 
 
-def build_game_features(team_games: pd.DataFrame, drop_early: bool = True) -> pd.DataFrame:
+def build_game_features(team_games: pd.DataFrame, drop_early: bool = True,
+                        availability: pd.DataFrame | None = None) -> pd.DataFrame:
+    """``availability``: output of ``features.availability.team_availability`` (Phase 4)."""
     df = add_elo(team_games)
     form = _team_form(team_games)
     for side in ("home", "away"):
@@ -119,6 +121,15 @@ def build_game_features(team_games: pd.DataFrame, drop_early: bool = True) -> pd
     for c in FORM_COLS[:6]:
         df[f"diff_{c}"] = df[f"home_{c}"] - df[f"away_{c}"]
     df["rest_diff"] = df["home_rest_days"] - df["away_rest_days"]
+    for side in ("home", "away"):
+        if availability is not None:
+            a = availability.rename(columns={"team": side, "missing_pts": f"{side}_missing_pts",
+                                             "missing_min": f"{side}_missing_min",
+                                             "missing_players": f"{side}_missing_players"})
+            df = df.merge(a, on=["game_id", side], how="left")
+        else:
+            df[f"{side}_missing_pts"] = df[f"{side}_missing_min"] = df[f"{side}_missing_players"] = 0.0
+    df["missing_pts_diff"] = df["home_missing_pts"] - df["away_missing_pts"]
     df["home_win"] = (df["home_pts"] > df["away_pts"]).astype(float).where(df["home_pts"].notna())
     df["margin"] = df["home_pts"] - df["away_pts"]
     df["total"] = df["home_pts"] + df["away_pts"]
@@ -127,7 +138,7 @@ def build_game_features(team_games: pd.DataFrame, drop_early: bool = True) -> pd
     return df.sort_values(["game_date", "game_id"]).reset_index(drop=True)
 
 
-GAME_FEATURES = [
+GAME_FEATURES_PRE_AVAILABILITY = [
     "elo_diff",
     *(f"diff_{c}" for c in FORM_COLS[:6]),
     "home_rest_days",
@@ -135,6 +146,8 @@ GAME_FEATURES = [
     "home_back_to_back",
     "away_back_to_back",
 ]
+# Phase 4: how much scoring each side is missing tonight.
+GAME_FEATURES = [*GAME_FEATURES_PRE_AVAILABILITY, "home_missing_pts", "away_missing_pts"]
 # Scoring level matters for totals, not just the gap between teams.
 TOTAL_FEATURES = [
     *GAME_FEATURES,

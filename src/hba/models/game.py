@@ -3,7 +3,8 @@
 Win probability models, compared on the latest season:
 * home_always      — predicts the home team with the league-wide home win rate.
 * elo              — Elo probability alone.
-* logistic         — logistic regression on Elo + form + rest features.
+* logistic_no_availability — logistic regression on Elo + form + rest (Phase 3).
+* logistic         — the same plus who is missing for each side (Phase 4).
 
 Score projection: two linear regressions, one for margin (home - away) and one
 for total points; projected home score = (total + margin) / 2.
@@ -25,7 +26,7 @@ from sklearn.metrics import accuracy_score, brier_score_loss, log_loss
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
-from hba.features.team import GAME_FEATURES, TOTAL_FEATURES
+from hba.features.team import GAME_FEATURES, GAME_FEATURES_PRE_AVAILABILITY, TOTAL_FEATURES
 
 
 def _pipe(estimator):
@@ -74,9 +75,11 @@ def run_game_experiment(features: pd.DataFrame, test_season: str | None = None, 
     y_train, y_test = train["home_win"].to_numpy(), test["home_win"].to_numpy()
 
     win = make_win_model().fit(train[GAME_FEATURES], y_train)
+    win_pre = make_win_model().fit(train[GAME_FEATURES_PRE_AVAILABILITY], y_train)
     probs = {
         "home_always": np.full(len(test), y_train.mean()),
         "elo": test["elo_prob_home"].to_numpy(),
+        "logistic_no_availability": win_pre.predict_proba(test[GAME_FEATURES_PRE_AVAILABILITY])[:, 1],
         "logistic": win.predict_proba(test[GAME_FEATURES])[:, 1],
     }
     win_metrics = pd.DataFrame({name: _prob_metrics(y_test, p) for name, p in probs.items()}).T

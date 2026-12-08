@@ -7,7 +7,7 @@ import streamlit as st
 from hba import service
 from hba.dashboard.common import (BAND, BLUE, MUTED, ORANGE, STATS, bundle, games, report, require, style,
                                   team_options)
-from hba.upcoming import default_date
+from hba.upcoming import current_rotation, default_date
 
 st.title("Players")
 
@@ -51,7 +51,12 @@ with tab_next:
     opp = c1.selectbox("Opponent", teams)
     venue = c2.radio("Venue", ["Home", "Away"], horizontal=True)
     date = pd.Timestamp(c3.date_input("Date", default_date(g_df)))
-    p = service.predict_player(g_df, player_bundle, player_id, opp, venue == "Home", date)
+    mates = current_rotation(g_df, team)
+    mates = mates[mates["player_id"] != player_id]
+    mate_names = dict(zip(mates["player_id"], mates["player_name"]))
+    out = st.multiselect("Teammates ruled out", list(mate_names), format_func=mate_names.get,
+                         help="Missing teammates free up minutes and shots.")
+    p = service.predict_player(g_df, player_bundle, player_id, opp, venue == "Home", date, out)
     if p is None:
         st.info("Not enough games yet for a projection (needs 5).")
     else:

@@ -32,7 +32,7 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
 from hba.config import RANDOM_SEED
-from hba.features.player import FEATURES
+from hba.features.player import FEATURES, FEATURES_PRE_AVAILABILITY
 
 STAT_TARGETS = ["pts", "reb", "ast", "fg3m"]
 ROLE_BINS = [-np.inf, 8, 15, 22, np.inf]
@@ -136,8 +136,12 @@ def _linear():
     return make_pipeline(SimpleImputer(strategy="median"), StandardScaler(), LinearRegression())
 
 
-def make_models(target: str) -> dict[str, tuple[object, list[str]]]:
-    """name -> (estimator, feature columns)."""
+def make_models(target: str, compare_phases: bool = False) -> dict[str, tuple[object, list[str]]]:
+    """name -> (estimator, feature columns).
+
+    ``compare_phases`` adds the best Phase 1-3 setup (random forest on the
+    pre-availability features) so the Phase 4 gain can be measured.
+    """
     models = {
         "baseline_last5": (BaselineModel(f"{target}_last_5"), [f"{target}_last_5"]),
         "linear_regression": (_linear(), FEATURES),
@@ -147,6 +151,8 @@ def make_models(target: str) -> dict[str, tuple[object, list[str]]]:
         mf = minutes_first_features(target)
         models["linear_minutes_first"] = (_linear(), mf)
         models["rf_minutes_first"] = (_rf(), mf)
+    if compare_phases:
+        models["rf_pre_phase4"] = (_rf(), FEATURES_PRE_AVAILABILITY)
     return models
 
 
@@ -175,11 +181,12 @@ class StatModelReport:
     interval_quantiles: dict = field(repr=False, default_factory=dict)
 
 
-def run_experiment(split: Split, target: str = "pts", coverage: float = 0.8) -> StatModelReport:
+def run_experiment(split: Split, target: str = "pts", coverage: float = 0.8,
+                   compare_phases: bool = False) -> StatModelReport:
     """Evaluate all models for one target. ``split`` must already have ``pred_minutes``."""
     fit, calib, test = (add_expected(f, target).dropna(subset=[target, f"{target}_last_5"])
                         for f in (split.fit, split.calib, split.test))
-    models = make_models(target)
+    models = make_models(target, compare_phases)
     lo_q, hi_q = (1 - coverage) / 2, 1 - (1 - coverage) / 2
     train_all = pd.concat([fit, calib])
 
@@ -210,7 +217,7 @@ def run_experiment(split: Split, target: str = "pts", coverage: float = 0.8) -> 
                 by_role.append({"model": name, "role": role, **_metrics(y[mask], pred[mask])})
 
     overall_df = pd.DataFrame(overall).set_index("model")
-    best = overall_df.drop(index="baseline_last5")["mae"].idxmin()
+    best = overall_df.drop(index=["baseline_last5", "rf_pre_phase4"], errors="ignore")["mae"].idxmin()
     best_model, best_cols = models[best]
     importance = pd.Series(dtype=float)
     if hasattr(best_model[-1], "feature_importances_"):

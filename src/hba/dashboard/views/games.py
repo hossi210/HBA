@@ -23,21 +23,29 @@ date = pd.Timestamp(c3.date_input("Game date", default_date(g_df)))
 rotation = pd.concat([current_rotation(g_df, home), current_rotation(g_df, away)])
 labels = {r.player_id: f"{r.player_name} ({r.team})" for r in rotation.itertuples()}
 out = st.multiselect("Ruled out (injured / resting)", list(labels), format_func=labels.get,
-                     help="Removed from the projections. From Phase 4 on, their absence also "
-                          "shifts teammates' minutes and the win probability.")
+                     help="Removed from the projections. Their absence shifts teammates' minutes and "
+                          "shots, and the win probability.")
 
 with st.spinner("Projecting…"):
     pred = service.predict_matchup(g_df, game_bundle, player_bundle, home, away, date, out=out)
-g, ctx = pred.game, pred.context
+    # Full-strength version, to show what the absences change.
+    full = service.predict_matchup(g_df, game_bundle, player_bundle, home, away, date) if out else pred
+g, ctx, g_full = pred.game, pred.context, full.game
 
 st.subheader(f"{away} @ {home} · {date:%a %d %b %Y}")
 
 # Headline numbers first; the bar below shows the same split visually.
+def delta(now, before, fmt):
+    return fmt.format(now - before) + " vs full strength" if out else None
+
+
 m = st.columns(4)
-m[0].metric(f"{home} win probability", f"{g.p_home_win:.0%}")
-m[1].metric(f"{away} win probability", f"{g.p_away_win:.0%}")
+m[0].metric(f"{home} win probability", f"{g.p_home_win:.0%}",
+            delta(g.p_home_win * 100, g_full.p_home_win * 100, "{:+.0f} pts"))
+m[1].metric(f"{away} win probability", f"{g.p_away_win:.0%}",
+            delta(g.p_away_win * 100, g_full.p_away_win * 100, "{:+.0f} pts"))
 m[2].metric("Projected score", f"{g.pred_home_pts:.0f} – {g.pred_away_pts:.0f}")
-m[3].metric(f"Projected margin ({home})", f"{g.pred_margin:+.1f}")
+m[3].metric(f"Projected margin ({home})", f"{g.pred_margin:+.1f}", delta(g.pred_margin, g_full.pred_margin, "{:+.1f}"))
 
 split = pd.DataFrame({
     "team": [home, away],
@@ -70,6 +78,8 @@ with st.expander("Why: the pre-game numbers behind this prediction"):
         "Last-10 points scored": ("home_pts_for_last_10", "away_pts_for_last_10", "{:.1f}"),
         "Last-10 points allowed": ("home_pts_against_last_10", "away_pts_against_last_10", "{:.1f}"),
         "Rest days": ("home_rest_days", "away_rest_days", "{:.0f}"),
+        "Rotation players missing": ("home_missing_players", "away_missing_players", "{:.0f}"),
+        "Their usual points (last 10)": ("home_missing_pts", "away_missing_pts", "{:.1f}"),
     }
     table = pd.DataFrame(
         {home: [f.format(ctx[h]) if pd.notna(ctx[h]) else "–" for h, _, f in rows.values()],
@@ -105,6 +115,18 @@ cols = {"player_name": st.column_config.TextColumn("Player"),
 for s, label in (("pts", "PTS"), ("reb", "REB"), ("ast", "AST"), ("fg3m", "3PM")):
     cols[s] = st.column_config.NumberColumn(label, format="%.1f")
     cols[f"{s}_range"] = st.column_config.TextColumn(f"{label} range")
+
+if out:
+    base = full.players.set_index("player_id")[["minutes", "pts"]]
+    players = players.assign(
+        min_change=players["minutes"] - players["player_id"].map(base["minutes"]),
+        pts_change=players["pts"] - players["player_id"].map(base["pts"]))
+    cols["min_change"] = st.column_config.NumberColumn("MIN Δ", format="%+.1f",
+                                                       help="Change vs full strength")
+    cols["pts_change"] = st.column_config.NumberColumn("PTS Δ", format="%+.1f",
+                                                       help="Change vs full strength")
+    st.caption("Δ columns: change against the full-strength projection, so you can see who absorbs the "
+               "missing minutes and shots.")
 
 for team, col in zip((home, away), st.columns(2)):
     t = players[players["team"] == team].sort_values("pts", ascending=False).copy()

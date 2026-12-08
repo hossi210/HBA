@@ -10,7 +10,7 @@ a baseline, then make them smarter.
 | 1 | Player points: baseline vs Linear Regression vs Random Forest, with prediction intervals | done |
 | 2 | Points, rebounds, assists, threes; minutes predicted first and fed into the stat models | done |
 | 3 | Game outcomes: Elo + logistic regression, projected scores, calibration (log loss, Brier) | done |
-| 4 | Context: injuries, lineups, rotations | next |
+| 4 | Context: who is missing, minutes restrictions on return, role changes, opponent tendencies | done |
 | — | Streamlit dashboard | done |
 | — | SQLite prediction log, FastAPI | added when they solve a real problem |
 
@@ -79,6 +79,7 @@ src/hba/
   data/synthetic.py     realistic fake logs (home edge, defence, back-to-backs, form) for dev/tests
   features/player.py    pre-game player features: last 5/10 averages, per-minute rates, rest, opponent defence
   features/team.py      team-game table, Elo, rolling form, season record, rest / back-to-backs
+  features/availability.py  missing rotation players and their usual output; games since returning
   models/player_stat.py minutes model, 5 stat models per target, conformal intervals, metrics by role
   models/game.py        win probability (Elo, logistic) and score projection (margin + total)
   upcoming.py           feature rows for unplayed games, via the same feature code as training
@@ -111,8 +112,21 @@ accuracy. A model that says 70% should win about 70% of the time.
 feature code as training, so a prediction for tonight is built exactly the way the models
 were evaluated.
 
-**Opponent defence** is currently the opponent's average points allowed over its previous 15
-games. It's pace-unadjusted; a possessions-based defensive rating comes with team box scores.
+**Availability (Phase 4).** For every team-game the model knows which rotation players are missing
+(appeared in one of the team's previous 5 games but not this one) and what they usually provide
+(last-10 minutes and points). Players get: teammates' missing minutes and points (who absorbs the
+shots), the opponent's missing points, games missed right before this one, games since returning
+(minutes restrictions), and last-3 vs last-10 minutes (role changes). The game model gets each side's
+missing points. For upcoming games, absences are whoever you rule out (`--out` on the CLI, or the
+dashboard).
+
+The one piece of same-game information used is *who plays*, which is public before tip-off
+(injury reports, inactive lists). A player who already appears for another team counts as moved,
+not missing, but only if that happened before the game; no future trades leak in.
+
+**Opponent defence** per stat: what the opponent has allowed in points, rebounds, assists and
+threes over its last 15 games. It's pace-unadjusted; a possessions-based defensive rating comes
+with team box scores.
 
 ## Synthetic-data sanity check (not real NBA results)
 

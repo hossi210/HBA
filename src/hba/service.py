@@ -54,7 +54,7 @@ class MatchupPrediction:
 
 def predict_matchup(games: pd.DataFrame, game_bundle: dict, player_bundle: dict, home: str, away: str,
                     date: pd.Timestamp, out: Iterable[int] = ()) -> MatchupPrediction:
-    feats = game_rows(games, [(home, away)], date)
+    feats = game_rows(games, [(home, away)], date, out)
     g = game_model.predict_games(game_bundle, feats).iloc[0]
     rows = player_rows(games, home, away, date, out)
     players = player_stat.predict_players(player_bundle, rows) if len(rows) else pd.DataFrame()
@@ -64,8 +64,8 @@ def predict_matchup(games: pd.DataFrame, game_bundle: dict, player_bundle: dict,
 
 
 def predict_player(games: pd.DataFrame, player_bundle: dict, player_id: int, opponent: str, is_home: bool,
-                   date: pd.Timestamp) -> pd.Series | None:
-    row = single_player_row(games, player_id, opponent, is_home, date)
+                   date: pd.Timestamp, out: Iterable[int] = ()) -> pd.Series | None:
+    row = single_player_row(games, player_id, opponent, is_home, date, out)
     if row.empty:
         return None  # not enough prior games
     return player_stat.predict_players(player_bundle, row).iloc[0]

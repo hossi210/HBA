@@ -45,7 +45,8 @@ with tab_games:
         gp = game_preds.sort_values("game_date").copy()
         st.markdown("**Win probability models**")
         st.dataframe(wm.rename(index={"home_always": "Always pick home", "elo": "Elo only",
-                                      "logistic": "Logistic (Elo + form + rest)"})
+                                      "logistic_no_availability": "Logistic: Elo + form + rest (Phase 3)",
+                                      "logistic": "Logistic + who's missing (Phase 4)"})
                      .rename(columns={"accuracy": "Accuracy", "log_loss": "Log loss", "brier": "Brier score"}),
                      width="stretch",
                      column_config={"Accuracy": st.column_config.NumberColumn(format="percent")})
@@ -144,6 +145,9 @@ with tab_players:
     preds = report(f"{target}/test_predictions.csv")
     best = summary.set_index("target").loc[target, "best_model"]
     if metrics is not None:
+        if "rf_pre_phase4" in set(metrics["model"]):
+            st.caption("rf_pre_phase4 is the random forest without the Phase 4 availability features, "
+                       "kept to measure what they add.")
         st.dataframe(metrics.set_index("model").rename_axis(None).round(3).rename(columns={
             "mae": "MAE", "rmse": "RMSE", "bias": "Bias", "interval_coverage": "80% range coverage",
             "interval_width": "Range width"}), width="stretch")

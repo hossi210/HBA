@@ -1,7 +1,8 @@
 """Synthetic player game logs with realistic structure, for development and tests.
 
 Real effects are baked in (player skill, minutes role, home advantage,
-opponent defence, back-to-back fatigue, slow form drift) so a model trained
+opponent defence, back-to-back fatigue, slow form drift, multi-game injuries,
+teammates absorbing missing minutes and shots, minutes restrictions on return) so a model trained
 on this data has something genuine to find, and the pipeline can be exercised
 without network access. Never use it for actual predictions.
 """
@@ -54,6 +55,8 @@ def generate(seasons: int = 3, games_per_team: int = 82, seed: int = RANDOM_SEED
         def_strength = dict(zip(TEAMS, rng.normal(1.0, 0.06, len(TEAMS))))  # >1 = leaky defence
         form = dict(zip(roster["player_id"], np.ones(len(roster))))
         last_played: dict[str, pd.Timestamp] = {}
+        injured = dict.fromkeys(roster["player_id"], 0)  # games still to miss
+        since_return = dict.fromkeys(roster["player_id"], 99)  # games played since last absence
 
         # ~8 games a day, each team at most once per day (as in a real schedule).
         n_games = len(TEAMS) * games_per_team // 2
@@ -70,14 +73,39 @@ def generate(seasons: int = 3, games_per_team: int = 82, seed: int = RANDOM_SEED
                 rest = (date - last_played[team]).days if team in last_played else 3
                 last_played[team] = date
                 fatigue = 0.94 if rest <= 1 else 1.0
+                # Availability: multi-game injuries, single rest nights, restrictions on return.
+                active, planned = [], {}
                 for p in by_team[team].itertuples():
-                    form[p.player_id] = 0.9 * form[p.player_id] + 0.1 * rng.normal(1.0, 0.25)
-                    if rng.random() < 0.06:  # injury / rest night
+                    pid = p.player_id
+                    form[pid] = 0.9 * form[pid] + 0.1 * rng.normal(1.0, 0.25)
+                    if injured[pid] > 0:
+                        injured[pid] -= 1
+                        since_return[pid] = 0
                         continue
-                    minutes = float(np.clip(rng.normal(p.base_min * fatigue, 4), 0, 48))
+                    if rng.random() < 0.025:  # new injury: out this game and a few more
+                        injured[pid] = rng.geometric(0.25) - 1
+                        since_return[pid] = 0
+                        continue
+                    if rng.random() < 0.02:  # rest night
+                        continue
+                    restriction = 0.75 if since_return[pid] < 2 else 1.0
+                    since_return[pid] += 1
+                    planned[pid] = max(rng.normal(p.base_min * fatigue * restriction, 4), 0)
+                    active.append(p)
+
+                # Teammates absorb missing minutes (team plays 240) and missing shots (usage).
+                total = sum(planned.values())
+                scale = 240 / total if total > 0 else 1.0
+                team_rate = sum(p.pts_per_min * p.base_min for p in by_team[team].itertuples())
+                missing_share = 1 - sum(p.pts_per_min * p.base_min for p in active) / team_rate
+                usage_boost = 1 + 0.15 * max(missing_share, 0)  # partial: replacements are less efficient
+
+                for p in active:
+                    minutes = float(np.clip(planned[p.player_id] * scale, 0, 44))
                     if minutes < 1:
                         continue
-                    mult = form[p.player_id] * def_strength[opp] * (1.03 if is_home else 0.97)
+                    mult = (form[p.player_id] * def_strength[opp] * (1.03 if is_home else 0.97)
+                            * usage_boost)
                     pts = rng.poisson(max(p.pts_per_min * minutes * mult, 0.01))
                     fg3m = rng.binomial(pts // 3, p.three_share) if pts >= 3 else 0
                     rows.append(
@@ -91,7 +119,7 @@ def generate(seasons: int = 3, games_per_team: int = 82, seed: int = RANDOM_SEED
                             "MIN": round(minutes, 1),
                             "PTS": pts,
                             "REB": rng.poisson(p.reb_per_min * minutes),
-                            "AST": rng.poisson(p.ast_per_min * minutes * form[p.player_id]),
+                            "AST": rng.poisson(p.ast_per_min * minutes * form[p.player_id] * usage_boost),
                             "FG3M": fg3m,
                             "FGA": rng.poisson(pts * 0.8 + 1),
                             "FTA": rng.poisson(pts * 0.25),

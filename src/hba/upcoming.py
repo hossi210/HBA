@@ -14,6 +14,7 @@ import numpy as np
 import pandas as pd
 
 from hba.config import STAT_COLUMNS
+from hba.features.availability import team_availability
 from hba.features.player import build_player_features
 from hba.features.team import build_game_features, build_team_games
 
@@ -70,21 +71,29 @@ def player_rows(games: pd.DataFrame, home: str, away: str, date: pd.Timestamp,
 
 
 def single_player_row(games: pd.DataFrame, player_id: int, opponent: str, is_home: bool,
-                      date: pd.Timestamp) -> pd.DataFrame:
-    """Feature row for one player against a chosen opponent (team = his latest team)."""
+                      date: pd.Timestamp, out: Iterable[int] = ()) -> pd.DataFrame:
+    """Feature row for one player against a chosen opponent (team = their latest team).
+
+    Both full rotations are listed for the game, so teammates aren't mistaken for absentees.
+    """
     last = games[games["player_id"] == player_id].sort_values("game_date").iloc[-1]
-    home, away = (last["team"], opponent) if is_home else (opponent, last["team"])
-    new = pd.DataFrame([{
-        "player_id": player_id, "player_name": last["player_name"], "team": last["team"],
-        "opponent": opponent, "is_home": int(is_home), "game_date": date,
-        "game_id": upcoming_game_id(date, home, away),
-    }])
+    team = last["team"]
+    home, away = (team, opponent) if is_home else (opponent, team)
+    new = rotation_rows(games, home, away, date, set(out) - {player_id})
+    if player_id not in set(new["player_id"]):  # e.g. back from a long absence
+        new = pd.concat([new, pd.DataFrame([{
+            "player_id": player_id, "player_name": last["player_name"], "team": team, "opponent": opponent,
+            "is_home": int(is_home), "game_id": new["game_id"].iloc[0], "game_date": date}])])
     feats = build_player_features(append_upcoming(games, new))
     return feats[(feats["game_id"] == new["game_id"].iloc[0]) & (feats["player_id"] == player_id)]
 
 
-def game_rows(games: pd.DataFrame, matchups: list[tuple[str, str]], date: pd.Timestamp) -> pd.DataFrame:
+def game_rows(games: pd.DataFrame, matchups: list[tuple[str, str]], date: pd.Timestamp,
+              out: Iterable[int] = ()) -> pd.DataFrame:
+    """Game feature rows; players in ``out`` count as missing for their team."""
     team_games = build_team_games(games)
+    listed = pd.concat([rotation_rows(games, h, a, date, out) for h, a in matchups])
+    availability = team_availability(append_upcoming(games, listed))
     new = pd.DataFrame(
         {
             "game_id": [upcoming_game_id(date, h, a) for h, a in matchups],
@@ -96,5 +105,6 @@ def game_rows(games: pd.DataFrame, matchups: list[tuple[str, str]], date: pd.Tim
             "away_pts": np.nan,
         }
     )
-    feats = build_game_features(pd.concat([team_games, new], ignore_index=True), drop_early=False)
+    feats = build_game_features(pd.concat([team_games, new], ignore_index=True), drop_early=False,
+                                availability=availability)
     return feats[feats["game_id"].isin(new["game_id"])]

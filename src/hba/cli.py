@@ -83,7 +83,7 @@ def cmd_train(args) -> None:
 
     reports, summary = {}, []
     for target in ["minutes", *targets] if args.target == "all" else targets:
-        report = run_experiment(split, target=target, coverage=args.coverage)
+        report = run_experiment(split, target=target, coverage=args.coverage, compare_phases=args.compare_phases)
         print(f"\n=== {target.upper()} | test season {report.test_season} | "
               f"train {report.n_train:,} rows, test {report.n_test:,} rows ===\n")
         print(report.overall.round(3).to_string())
@@ -118,10 +118,12 @@ def cmd_train(args) -> None:
 
 
 def cmd_games(args) -> None:
+    from hba.features.availability import team_availability
     from hba.features.team import build_game_features, build_team_games
     from hba.models.game import fit_production, run_game_experiment
 
-    features = build_game_features(build_team_games(_load_games()))
+    games = _load_games()
+    features = build_game_features(build_team_games(games), availability=team_availability(games))
     report = run_game_experiment(features, test_season=args.test_season)
 
     print(f"\n=== GAMES | test season {report.test_season} | train {report.n_train:,} games, "
@@ -233,6 +235,8 @@ def main() -> None:
     p.add_argument("--target", default="all", choices=["all", "pts", "reb", "ast", "fg3m", "minutes"])
     p.add_argument("--coverage", type=float, default=0.8, help="prediction interval coverage")
     p.add_argument("--test-season", default=None)
+    p.add_argument("--compare-phases", action="store_true",
+                   help="also train the Phase 1-3 feature set to measure the Phase 4 gain (slower)")
     p.set_defaults(func=cmd_train)
 
     p = sub.add_parser("games", help="train and evaluate game outcome models")
