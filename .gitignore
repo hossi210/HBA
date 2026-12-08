@@ -6,4 +6,4 @@ data/raw/*
 data/processed/*
 reports/
 !data/**/.gitkeep
-models/
+/models/
