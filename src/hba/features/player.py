@@ -11,6 +11,7 @@ import pandas as pd
 
 ROLL_WINDOWS = (5, 10)
 ROLLED_STATS = ("pts", "minutes", "reb", "ast", "fg3m", "fga")
+RATE_STATS = ("pts", "reb", "ast", "fg3m")
 OPP_DEF_WINDOW = 15
 MIN_PRIOR_GAMES = 5
 MAX_REST_DAYS = 7
@@ -51,6 +52,9 @@ def build_player_features(games: pd.DataFrame) -> pd.DataFrame:
     df["pts_std_last_10"] = grouped["pts"].shift(1).groupby(df["player_id"]).transform(
         lambda s: s.rolling(10, min_periods=5).std()
     )
+    # Per-minute production: what a player does with the minutes they get.
+    for stat in RATE_STATS:
+        df[f"{stat}_per_min_last_10"] = df[f"{stat}_last_10"] / df["minutes_last_10"].where(df["minutes_last_10"] > 0)
     df["prior_games"] = grouped.cumcount()
 
     prev_date = grouped["game_date"].shift(1)
@@ -71,6 +75,7 @@ def build_player_features(games: pd.DataFrame) -> pd.DataFrame:
 
 FEATURES = [
     *(f"{s}_last_{w}" for s in ROLLED_STATS for w in ROLL_WINDOWS),
+    *(f"{s}_per_min_last_10" for s in RATE_STATS),
     "pts_season_avg",
     "pts_std_last_10",
     "is_home",

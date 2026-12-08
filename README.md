@@ -7,10 +7,10 @@ a baseline, then make them smarter.
 
 | Phase | Scope | State |
 |---|---|---|
-| 1 | Player points: baseline vs Linear Regression vs Random Forest, with prediction intervals | **done** |
-| 2 | Rebounds, assists, threes; predict minutes first and feed it into the stat models | targets wired up (`--target`), minutes-first not yet |
-| 3 | Game outcomes: logistic regression, Elo, calibration (log loss, Brier) | next |
-| 4 | Context: injuries, lineups, rotations | later |
+| 1 | Player points: baseline vs Linear Regression vs Random Forest, with prediction intervals | done |
+| 2 | Points, rebounds, assists, threes; minutes predicted first and fed into the stat models | done |
+| 3 | Game outcomes: Elo + logistic regression, projected scores, calibration (log loss, Brier) | done |
+| 4 | Context: injuries, lineups, rotations | next |
 | — | SQLite → FastAPI → Streamlit | added when they solve a real problem |
 
 ## Setup
@@ -33,12 +33,23 @@ uv run hba synth                                      # synthetic data, offline 
 Train and evaluate (the latest season is the test set by default):
 
 ```bash
-uv run hba train --target pts
-uv run hba train --target reb --coverage 0.9
+uv run hba train                  # minutes, pts, reb, ast, fg3m: 5 models each (~5 min)
+uv run hba train --target pts     # one target, quicker (no production models saved)
+uv run hba games                  # game outcome models
 ```
 
-Outputs go to `reports/<target>/`: `metrics.csv`, `test_predictions.csv` (with interval bounds
-per model), and `pred_vs_actual.png`.
+Predict an upcoming game (home team first); needs `train` and `games` to have run:
+
+```bash
+uv run hba predict BOS LAL --date 2025-01-15
+```
+
+This prints win probabilities, a projected score, and a projection with an 80% range for
+every player in both teams' current rotations.
+
+Outputs: `reports/<target>/` (metrics, every test prediction with interval bounds,
+predicted-vs-actual plot), `reports/games/` (win and score metrics, test predictions,
+`calibration.png`), and trained production models in `models/`.
 
 Tests:
 
@@ -52,8 +63,11 @@ uv run pytest
 src/hba/
   data/ingest.py        any game-log CSV / nba_api -> one canonical player-game table
   data/synthetic.py     realistic fake logs (home edge, defence, back-to-backs, form) for dev/tests
-  features/player.py    pre-game features: last 5/10 averages, season avg, rest, opponent defence
-  models/player_stat.py chronological split, 3 models, conformal intervals, metrics by player role
+  features/player.py    pre-game player features: last 5/10 averages, per-minute rates, rest, opponent defence
+  features/team.py      team-game table, Elo, rolling form, season record, rest / back-to-backs
+  models/player_stat.py minutes model, 5 stat models per target, conformal intervals, metrics by role
+  models/game.py        win probability (Elo, logistic) and score projection (margin + total)
+  upcoming.py           feature rows for unplayed games, via the same feature code as training
   cli.py                `hba` command
 ```
 
@@ -68,16 +82,45 @@ residual quantiles are measured per player role (bench / rotation / starter / st
 widen the point prediction. The test set reports actual coverage, so "80% interval" is checked,
 not assumed.
 
+**Minutes first.** A random forest predicts minutes, and the stat models get two extra
+features: predicted minutes, and per-minute rate over the last 10 games × predicted minutes.
+Training rows get *out-of-fold* predicted minutes, so the stat models never learn from
+minutes predictions that are better than they would be on new data.
+
+**Elo.** Starts at 1500, K = 20, 70-point home advantage, margin-of-victory multiplier,
+and 25% regression to the mean between seasons. Ratings stored with each game are pre-game.
+
+**Game probabilities** are judged on log loss, Brier score and a calibration curve, not just
+accuracy. A model that says 70% should win about 70% of the time.
+
+**Upcoming games** are appended to history with unknown stats and run through the same
+feature code as training, so a prediction for tonight is built exactly the way the models
+were evaluated.
+
 **Opponent defence** is currently the opponent's average points allowed over its previous 15
 games. It's pace-unadjusted; a possessions-based defensive rating comes with team box scores.
 
 ## Synthetic-data sanity check (not real NBA results)
 
-| model | MAE | RMSE | 80% interval coverage |
-|---|---|---|---|
-| baseline (last 5 avg) | 3.53 | 4.60 | 0.81 |
-| linear regression | 3.33 | 4.33 | 0.79 |
-| random forest | 3.31 | 4.30 | 0.79 |
+Player stats, test season (MAE):
 
-This only shows the pipeline works and the models find signal planted in the data. Real numbers
+| target | baseline (last 5) | best model | best MAE | gain | 80% interval coverage |
+|---|---|---|---|---|---|
+| minutes | 3.54 | random forest | 3.32 | 6.2% | 0.80 |
+| pts | 3.53 | rf, minutes-first | 3.31 | 6.3% | 0.79 |
+| reb | 1.86 | random forest | 1.77 | 4.9% | 0.80 |
+| ast | 1.48 | rf, minutes-first | 1.41 | 4.8% | 0.80 |
+| fg3m | 0.76 | linear regression | 0.74 | 3.2% | 0.79 |
+
+Games, test season:
+
+| model | accuracy | log loss | Brier |
+|---|---|---|---|
+| home team always | 0.591 | 0.677 | 0.242 |
+| Elo | 0.727 | 0.543 | 0.183 |
+| logistic regression | 0.716 | 0.540 | 0.183 |
+
+These only show the pipeline works and the models find the signal planted in the data.
+The synthetic league has far bigger gaps between teams than the real NBA, and minutes are
+just noise around a fixed role, so minutes-first has nothing to find there. Real numbers
 come once the actual dataset is ingested.

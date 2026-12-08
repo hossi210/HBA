@@ -7,6 +7,7 @@ DATA_DIR = ROOT / "data"
 RAW_DIR = DATA_DIR / "raw"
 PROCESSED_DIR = DATA_DIR / "processed"
 REPORTS_DIR = ROOT / "reports"
+MODELS_DIR = ROOT / "models"
 
 # The canonical player-game table every other module relies on.
 # One row = one player in one game.
