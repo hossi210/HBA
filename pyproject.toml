@@ -1,0 +1,32 @@
+[project]
+name = "hba"
+version = "0.1.0"
+description = "HBA — Hossi's Basketball Analytics: personal NBA prediction engine"
+readme = "README.md"
+requires-python = ">=3.13"
+dependencies = [
+    "matplotlib>=3.11.2",
+    "numpy>=2.5.5",
+    "pandas>=3.1.2",
+    "scikit-learn>=1.9.1",
+]
+
+[project.optional-dependencies]
+fetch = [
+    "nba-api>=1.12.0",
+]
+
+[project.scripts]
+hba = "hba.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.11.32,<0.12.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
