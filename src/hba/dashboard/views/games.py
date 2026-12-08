@@ -66,7 +66,7 @@ text = alt.Chart(split).mark_text(color="white", fontWeight="bold", fontSize=13)
     mid="(datum.start + datum.end) / 2")
 st.altair_chart(style(bars + text, height=50), width="stretch")
 st.caption(f"Elo alone gives {home} {g.elo_p_home:.0%}. The headline number is the logistic model, which "
-           "adds recent form, season record and rest.")
+           "adds recent form, season record, rest and who is missing.")
 
 with st.expander("Why: the pre-game numbers behind this prediction"):
     rows = {
@@ -98,7 +98,8 @@ if players.empty:
 # Points range chart for both teams: dot = projection, bar = 80% range.
 pts = players.assign(player=players["player_name"]).sort_values("pts", ascending=False)
 base = alt.Chart(pts).encode(
-    y=alt.Y("player:N", sort=alt.EncodingSortField("pts", order="descending"), title=None),
+    y=alt.Y("player:N", sort=alt.EncodingSortField("pts", order="descending"), title=None,
+            axis=alt.Axis(labelOverlap=False)),
     color=alt.Color("team:N", scale=alt.Scale(domain=[home, away], range=[BLUE, ORANGE])),
     tooltip=[alt.Tooltip("player:N", title="Player"), alt.Tooltip("team:N", title="Team"),
              alt.Tooltip("pts:Q", title="Projected points", format=".1f"),
@@ -108,7 +109,7 @@ base = alt.Chart(pts).encode(
 )
 ranges = base.mark_rule(strokeWidth=3, opacity=0.45).encode(x=alt.X("pts_lo:Q", title="Points"), x2="pts_hi:Q")
 dots = base.mark_circle(size=90, opacity=1, stroke="white", strokeWidth=2).encode(x="pts:Q")
-st.altair_chart(style(ranges + dots, height=max(220, 22 * len(pts))), width="stretch")
+st.altair_chart(style(ranges + dots, height=max(220, 26 * len(pts))), width="stretch")
 
 cols = {"player_name": st.column_config.TextColumn("Player"),
         "minutes": st.column_config.NumberColumn("MIN", format="%.1f")}

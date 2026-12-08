@@ -130,25 +130,26 @@ with team box scores.
 
 ## Synthetic-data sanity check (not real NBA results)
 
-Player stats, test season (MAE):
+Player stats, test season, mean absolute error (`hba train --compare-phases`):
 
-| target | baseline (last 5) | best model | best MAE | gain | 80% interval coverage |
+| target | baseline (last 5) | best Phase 1–3 model | Phase 4 (with availability) | Phase 4 gain | 80% range coverage |
 |---|---|---|---|---|---|
-| minutes | 3.54 | random forest | 3.32 | 6.2% | 0.80 |
-| pts | 3.53 | rf, minutes-first | 3.31 | 6.3% | 0.79 |
-| reb | 1.86 | random forest | 1.77 | 4.9% | 0.80 |
-| ast | 1.48 | rf, minutes-first | 1.41 | 4.8% | 0.80 |
-| fg3m | 0.76 | linear regression | 0.74 | 3.2% | 0.79 |
+| minutes | 4.40 | 4.27 | 3.81 | −10.7% | 0.81 |
+| pts | 4.04 | 3.85 | 3.68 | −4.3% | 0.78 |
+| reb | 2.04 | 1.95 | 1.92 | −1.4% | 0.80 |
+| ast | 1.62 | 1.56 | 1.53 | −1.5% | 0.81 |
+| fg3m | 0.84 | 0.81 | 0.80 | −0.7% | 0.79 |
 
 Games, test season:
 
 | model | accuracy | log loss | Brier |
 |---|---|---|---|
-| home team always | 0.591 | 0.677 | 0.242 |
-| Elo | 0.727 | 0.543 | 0.183 |
-| logistic regression | 0.716 | 0.540 | 0.183 |
+| home team always | 0.624 | 0.665 | 0.236 |
+| Elo | 0.745 | 0.526 | 0.176 |
+| logistic, Phase 3 features | 0.746 | 0.521 | 0.173 |
+| logistic + who's missing (Phase 4) | 0.742 | 0.513 | 0.171 |
 
-These only show the pipeline works and the models find the signal planted in the data.
-The synthetic league has far bigger gaps between teams than the real NBA, and minutes are
-just noise around a fixed role, so minutes-first has nothing to find there. Real numbers
-come once the actual dataset is ingested.
+These show the pipeline works and the models find the effects planted in the data (injuries,
+minutes redistribution, restrictions on return). The synthetic league has bigger gaps between teams
+than the real NBA, and its effect sizes were chosen by hand. Real numbers come once the actual
+dataset is ingested.
