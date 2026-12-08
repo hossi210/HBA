@@ -11,7 +11,8 @@ a baseline, then make them smarter.
 | 2 | Points, rebounds, assists, threes; minutes predicted first and fed into the stat models | done |
 | 3 | Game outcomes: Elo + logistic regression, projected scores, calibration (log loss, Brier) | done |
 | 4 | Context: injuries, lineups, rotations | next |
-| — | SQLite → FastAPI → Streamlit | added when they solve a real problem |
+| — | Streamlit dashboard | done |
+| — | SQLite prediction log, FastAPI | added when they solve a real problem |
 
 ## Setup
 
@@ -50,6 +51,19 @@ every player in both teams' current rotations.
 Outputs: `reports/<target>/` (metrics, every test prediction with interval bounds,
 predicted-vs-actual plot), `reports/games/` (win and score metrics, test predictions,
 `calibration.png`), and trained production models in `models/`.
+
+Dashboard:
+
+```bash
+uv run hba dashboard              # opens http://localhost:8501
+```
+
+| Page | What it shows |
+|---|---|
+| Games | Pick home/away/date, rule players out; win probability, projected score, the pre-game numbers behind it, every player's projection with an 80% range |
+| Players | Search a player: recent form, next-game projection vs their normal output, game log with rolling averages, home/away / rest / season / opponent splits, test-season predicted vs actual |
+| Model performance | Game accuracy, log loss, Brier, calibration curve, accuracy through the season; per-stat error vs baseline and by player role |
+| Data & models | What's loaded, model freshness, upload a CSV, fetch from NBA.com, retrain buttons |
 
 Tests:
 

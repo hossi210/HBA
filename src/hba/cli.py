@@ -6,6 +6,7 @@
     hba train                       # Phases 1-2: player stat models (minutes-first)
     hba games                       # Phase 3: game outcome models
     hba predict LAL BOS             # projections for an upcoming game (home first)
+    hba dashboard                   # open the web dashboard
 """
 
 from __future__ import annotations
@@ -20,10 +21,7 @@ import matplotlib.pyplot as plt
 import pandas as pd
 
 from hba.config import MODELS_DIR, PROCESSED_DIR, REPORTS_DIR
-
-GAMES_FILE = PROCESSED_DIR / "player_games.csv"
-PLAYER_BUNDLE = MODELS_DIR / "players.joblib"
-GAME_BUNDLE = MODELS_DIR / "games.joblib"
+from hba.service import GAME_BUNDLE, GAMES_FILE, PLAYER_BUNDLE
 
 pd.set_option("display.width", 160)
 pd.set_option("display.max_columns", 30)
@@ -160,30 +158,38 @@ def cmd_games(args) -> None:
 
 
 def cmd_predict(args) -> None:
-    from hba.models import game, player_stat
-    from hba.upcoming import default_date, game_rows, player_rows
+    from hba import service
+    from hba.upcoming import default_date
 
-    for path, cmd in ((GAME_BUNDLE, "hba games"), (PLAYER_BUNDLE, "hba train")):
-        if not path.exists():
-            raise SystemExit(f"Missing {path}; run `{cmd}` first.")
-    games = _load_games()
+    try:
+        games = service.load_games()
+        game_bundle, player_bundle = service.load_bundle("games"), service.load_bundle("players")
+    except service.NotReady as e:
+        raise SystemExit(str(e))
     home, away = args.home.upper(), args.away.upper()
     known = set(games["team"])
     for t in (home, away):
         if t not in known:
             raise SystemExit(f"Unknown team {t}. Known: {', '.join(sorted(known))}")
     date = pd.Timestamp(args.date) if args.date else default_date(games)
+    names = games.drop_duplicates("player_id").set_index("player_name")["player_id"]
+    unknown = [n for n in args.out if n not in names.index]
+    if unknown:
+        raise SystemExit(f"Unknown player(s) for --out: {', '.join(unknown)}")
 
-    g = game.predict_games(joblib.load(GAME_BUNDLE), game_rows(games, [(home, away)], date)).iloc[0]
+    pred = service.predict_matchup(games, game_bundle, player_bundle, home, away, date,
+                                   out=names[args.out].tolist())
+    g = pred.game
     print(f"\n{away} @ {home} — {date:%Y-%m-%d}\n")
     print(f"  Win probability   {home} {g.p_home_win:.0%}  |  {away} {g.p_away_win:.0%}   (Elo alone: {home} "
           f"{g.elo_p_home:.0%})")
     print(f"  Projected score   {home} {g.pred_home_pts:.0f} - {g.pred_away_pts:.0f} {away}   "
           f"(margin {g.pred_margin:+.1f})")
+    if args.out:
+        print(f"  Ruled out         {', '.join(args.out)}")
 
-    players = player_stat.predict_players(joblib.load(PLAYER_BUNDLE), player_rows(games, home, away, date))
     for team in (home, away):
-        t = players[players["team"] == team].sort_values("pts", ascending=False)
+        t = pred.players[pred.players["team"] == team].sort_values("pts", ascending=False)
         if t.empty:
             continue
         table = pd.DataFrame({
@@ -194,6 +200,17 @@ def cmd_predict(args) -> None:
         })
         print(f"\n  {team} (stat: projection, 80% range)")
         print(table.to_string(index=False))
+
+
+def cmd_dashboard(args) -> None:
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    app = Path(__file__).parent / "dashboard" / "app.py"
+    subprocess.run([sys.executable, "-m", "streamlit", "run", str(app), "--server.port", str(args.port),
+                    "--browser.gatherUsageStats", "false"],
+                   check=False)
 
 
 def main() -> None:
@@ -226,7 +243,12 @@ def main() -> None:
     p.add_argument("home")
     p.add_argument("away")
     p.add_argument("--date", default=None, help="YYYY-MM-DD (default: day after latest data)")
+    p.add_argument("--out", nargs="*", default=[], metavar="PLAYER", help="players ruled out (full names)")
     p.set_defaults(func=cmd_predict)
+
+    p = sub.add_parser("dashboard", help="open the Streamlit dashboard")
+    p.add_argument("--port", type=int, default=8501)
+    p.set_defaults(func=cmd_dashboard)
 
     args = parser.parse_args()
     args.func(args)
