@@ -12,45 +12,45 @@ a baseline, then make them smarter.
 | 3 | Game outcomes: Elo + logistic regression, projected scores, calibration (log loss, Brier) | done |
 | 4 | Context: who is missing, minutes restrictions on return, role changes, opponent tendencies | done |
 | — | Streamlit dashboard | done |
+| — | ESPN data sync, schedule-based pages, injury report | done |
 | — | SQLite prediction log, FastAPI | added when they solve a real problem |
 
 ## Setup
 
 ```bash
 uv sync                  # core
-uv sync --extra fetch    # adds nba_api for downloading from NBA.com
+uv sync --extra fetch    # optional: nba_api, for downloading from NBA.com
 ```
 
 ## Usage
 
-Get data (pick one):
+Get real data from ESPN (teams, schedule, current rosters, box scores, injury report):
+
+```bash
+uv run hba sync                   # last 2 seasons; incremental after the first run (~2 min)
+uv run hba sync --injuries-only   # just refresh the injury report (seconds)
+```
+
+ESPN is the default source because NBA.com (`hba fetch`) blocks most cloud servers. Other options:
 
 ```bash
 uv run hba ingest path/to/nba_player_game_logs.csv   # Hugging Face CSV or any NBA.com-style export
-uv run hba fetch 2022-23 2023-24 2024-25 2025-26       # nba_api
+uv run hba fetch 2024-25 2025-26                      # nba_api (works from a home connection)
 uv run hba synth                                      # synthetic data, offline development only
 ```
 
 Train and evaluate (the latest season is the test set by default):
 
 ```bash
-uv run hba train                  # minutes, pts, reb, ast, fg3m: 5 models each (~5 min)
-uv run hba train --target pts     # one target, quicker (no production models saved)
-uv run hba games                  # game outcome models
+uv run hba games                  # game outcome models (seconds)
+uv run hba train                  # minutes, pts, reb, ast, fg3m: 5 models each (a few minutes)
 ```
 
-Predict an upcoming game (home team first); needs `train` and `games` to have run:
+Predict from the command line (home team first):
 
 ```bash
-uv run hba predict BOS LAL --date 2025-01-15
+uv run hba predict CHA NYK --date 2026-12-10 --out "Kon Knueppel"
 ```
-
-This prints win probabilities, a projected score, and a projection with an 80% range for
-every player in both teams' current rotations.
-
-Outputs: `reports/<target>/` (metrics, every test prediction with interval bounds,
-predicted-vs-actual plot), `reports/games/` (win and score metrics, test predictions,
-`calibration.png`), and trained production models in `models/`.
 
 Dashboard:
 
@@ -60,10 +60,29 @@ uv run hba dashboard              # opens http://localhost:8501
 
 | Page | What it shows |
 |---|---|
-| Games | Pick home/away/date, rule players out; win probability, projected score, the pre-game numbers behind it, every player's projection with an 80% range |
-| Players | Search a player: recent form, next-game projection vs their normal output, game log with rolling averages, home/away / rest / season / opponent splits, test-season predicted vs actual |
-| Model performance | Game accuracy, log loss, Brier, calibration curve, accuracy through the season; per-stat error vs baseline and by player role |
-| Data & models | What's loaded, model freshness, upload a CSV, fetch from NBA.com, retrain buttons |
+| Games | The real schedule, a day at a time: a card per game with tip-off, win chances and projected score; finished games show the final score and whether the pick was right |
+| Game (click a card) | Chance to win, projected score, who's out (from ESPN's injury report, editable per game and saved), the numbers behind the pick, every player's projection with an 80% range; for finished games, actual vs predicted |
+| Teams | Record, form, Elo rating over the season, next games with chance to win, recent results, roster with averages and injury status |
+| Players | Any current NBA player: recent form, next scheduled game projection, game log, splits, track record |
+| Injury report | ESPN's league-wide report with expected return dates and latest news |
+| How accurate is it? | Plain-language accuracy on games the models had not seen; advanced toggle for log loss, calibration and per-model tables |
+| Data & updates | Last sync, update buttons, retrain buttons, CSV upload |
+
+Players marked Out, Doubtful or Suspended are treated as sitting; Questionable and Day-To-Day as
+playing. Override either way on the game page.
+
+## Real-data results (test season 2026-27, ESPN data)
+
+| Model | Accuracy | Log loss |
+|---|---|---|
+| Always pick the home team | 0.512 | – |
+| Elo | 0.632 | 0.640 |
+| Logistic regression (used) | 0.649 | 0.635 |
+
+Margin error 11.9 points, team score error 9.8. Player error vs a 5-game average: minutes
+4.87 vs 5.11, points 4.66 vs 4.90, rebounds 1.92 vs 1.98, assists 1.37 vs 1.43, 3-pointers
+0.92 vs 0.95; 80% ranges cover 79–81% of results. The logistic model uses strong
+regularisation (C=0.01): with less shrinkage it was overconfident on real games.
 
 Tests:
 

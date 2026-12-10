@@ -5,25 +5,47 @@ import pandas as pd
 import streamlit as st
 
 from hba import service
-from hba.dashboard.common import (BAND, BLUE, MUTED, ORANGE, STATS, bundle, games, report, require, style,
-                                  team_options)
+from hba.dashboard.common import (BAND, BLUE, MODEL_NAMES, MUTED, ORANGE, STATS, bundle, games, injuries, report,
+                                  require, rosters, schedule, style, team_name, team_options)
 from hba.upcoming import current_rotation, default_date
 
-st.title("Players")
-
 g_df = require(games)
-latest = g_df.sort_values("game_date").groupby("player_id").tail(1).sort_values("player_name")
-options = dict(zip(latest["player_id"], latest["player_name"] + " (" + latest["team"] + ")"))
-# Start on the most recent season's top scorer rather than an empty page.
-recent = g_df[g_df["season"] == g_df["season"].max()]
-top_scorer = recent.groupby("player_id")["pts"].mean().idxmax()
+ro = rosters()
+# Today's players only: everyone on a current roster (falls back to everyone in the data).
+if ro is not None:
+    pool = ro[["player_id", "player_name", "team"]].drop_duplicates("player_id")
+else:
+    pool = g_df.sort_values("game_date").groupby("player_id").tail(1)[["player_id", "player_name", "team"]]
+pool = pool.sort_values("player_name")
+options = {int(r.player_id): f"{r.player_name} · {team_name(r.team)}" for r in pool.itertuples()}
 ids = list(options)
-player_id = st.selectbox("Player", ids, format_func=options.get, index=ids.index(top_scorer),
-                         help="Type to search.")
 
+season_logs = g_df[g_df["season"] == g_df["season"].max()]
+qp = st.query_params.get("player")
+if qp and qp.isdigit() and int(qp) in options:
+    default = int(qp)
+else:  # start on this season's top scorer rather than an empty page
+    in_pool = season_logs[season_logs["player_id"].isin(ids)]
+    default = int(in_pool.groupby("player_id")["pts"].mean().idxmax()) if len(in_pool) else ids[0]
+player_id = st.selectbox("Player", ids, format_func=options.get, index=ids.index(default),
+                         help="Type a name to search.")
+st.query_params["player"] = str(player_id)
+
+name = options[player_id].split(" · ")[0]
+team = pool.set_index("player_id").loc[player_id, "team"]
+st.title(name)
 log = g_df[g_df["player_id"] == player_id].sort_values("game_date").reset_index(drop=True)
-team = log["team"].iloc[-1]
-st.caption(f"{team} · {len(log)} games in the data · last played {log['game_date'].iloc[-1]:%d %b %Y}")
+inj = injuries().dropna(subset=["player_id"]).astype({"player_id": int}).set_index("player_id")
+status = (f" · :red[{inj.loc[player_id, 'status']}: {inj.loc[player_id, 'injury']}]"
+          if player_id in inj.index else "")
+if log.empty:
+    st.caption(f"{team_name(team)}{status}")
+    st.info("No games played yet in the data.")
+    st.stop()
+st.caption(f"{team_name(team)} · {len(log)} games in the data · last played {log['game_date'].iloc[-1]:%d %b %Y}"
+           + status)
+if player_id in inj.index and isinstance(inj.loc[player_id, "note"], str):
+    st.caption(inj.loc[player_id, "note"])
 
 # ------------------------------------------------------------ recent averages
 st.subheader("Recent form")
@@ -41,33 +63,50 @@ stat = stat or "pts"
 label = STATS[stat]
 
 tab_next, tab_log, tab_splits, tab_track = st.tabs(
-    ["Next game", "Game log", "Splits", "Predicted vs actual"])
+    ["Next game", "Game log", "Splits", "Track record"])
 
 # ------------------------------------------------------------ next game
 with tab_next:
     player_bundle = require(bundle, "players")
-    teams = [t for t in team_options(g_df) if t != team]
-    c1, c2, c3 = st.columns(3)
-    opp = c1.selectbox("Opponent", teams)
-    venue = c2.radio("Venue", ["Home", "Away"], horizontal=True)
-    date = pd.Timestamp(c3.date_input("Date", default_date(g_df)))
-    mates = current_rotation(g_df, team)
+    sched = schedule()
+    nxt = None
+    if sched is not None:
+        upcoming = sched[((sched["home"] == team) | (sched["away"] == team)) & ~sched["completed"]
+                         & (sched["game_date"] >= service.today())
+                         & ~sched["status"].str.contains("Postponed|Canceled", na=False)].sort_values("game_date")
+        nxt = upcoming.iloc[0] if len(upcoming) else None
+    opponents = [t for t in team_options() if t != team]
+    pick_own = st.toggle("Choose a different matchup", value=nxt is None)
+    if nxt is not None and not pick_own:
+        is_home = nxt["home"] == team
+        opp, date = (nxt["away"] if is_home else nxt["home"]), nxt["game_date"]
+        venue = "Home" if is_home else "Away"
+    else:
+        c1, c2, c3 = st.columns(3)
+        opp = c1.selectbox("Opponent", opponents, format_func=team_name)
+        venue = c2.radio("Venue", ["Home", "Away"], horizontal=True)
+        date = pd.Timestamp(c3.date_input("Date", default_date(g_df)))
+    mates = current_rotation(g_df, team, ro)
     mates = mates[mates["player_id"] != player_id]
     mate_names = dict(zip(mates["player_id"], mates["player_name"]))
-    out = st.multiselect("Teammates ruled out", list(mate_names), format_func=mate_names.get,
-                         help="Missing teammates free up minutes and shots.")
-    p = service.predict_player(g_df, player_bundle, player_id, opp, venue == "Home", date, out)
+    reported = {p for p in mate_names if p in inj.index and service.is_reported_out(inj.loc[p, "status"])}
+    out = st.multiselect("Teammates out", list(mate_names), default=sorted(reported), format_func=mate_names.get,
+                         help="Starts from the injury report. Missing teammates free up minutes and shots.")
+    p = service.predict_player(g_df, player_bundle, player_id, opp, venue == "Home", date, out, ro)
     if p is None:
         st.info("Not enough games yet for a projection (needs 5).")
     else:
-        st.markdown(f"**{'vs' if venue == 'Home' else '@'} {opp}** · {date:%d %b %Y} · "
-                    f"projected **{p['minutes']:.1f} minutes**")
+        st.markdown(f"**{'vs' if venue == 'Home' else '@'} {team_name(opp)}** · {date:%A %d %b} · "
+                    f"projected **{p['minutes']:.0f} minutes**")
+        if player_id in inj.index and service.is_reported_out(inj.loc[player_id, "status"]):
+            st.warning(f"{name} is listed **{inj.loc[player_id, 'status']}** on the injury report. "
+                       "This is what to expect if they do play.", icon=":material/personal_injury:")
         cols = st.columns(4)
         last10 = log.tail(10)
         rows = []
         for col, s in zip(cols, ("pts", "reb", "ast", "fg3m")):
             col.metric(STATS[s], f"{p[s]:.1f}", f"{p[s] - last10[s].mean():+.1f} vs last 10")
-            col.caption(f"80% range {p[s + '_lo']:.0f}–{p[s + '_hi']:.0f}")
+            col.caption(f"Likely range {p[s + '_lo']:.0f}–{p[s + '_hi']:.0f}")
             rows.append({"stat": STATS[s], "projection": p[s], "lo": p[s + "_lo"], "hi": p[s + "_hi"],
                          "last 10 avg": last10[s].mean()})
         # Unusually high or low vs normal output: compare to the player's own spread.
@@ -75,13 +114,13 @@ with tab_next:
         if stat in ("pts", "reb", "ast", "fg3m") and spread and spread > 0:
             z = (p[stat] - log[stat].tail(20).mean()) / spread
             verdict = ("unusually high" if z > 0.5 else "unusually low" if z < -0.5 else "about normal")
-            st.caption(f"{label}: projection is **{verdict}** for this player "
-                       f"({z:+.1f} standard deviations from their last-20 average).")
+            st.caption(f"{label}: this projection is **{verdict}** for {name}, compared with how much "
+                       f"their output usually swings game to game.")
         df = pd.DataFrame(rows)
         base = alt.Chart(df).encode(y=alt.Y("stat:N", title=None, sort=None))
         chart = (
             base.mark_rule(strokeWidth=10, color=BAND, strokeCap="round").encode(
-                x=alt.X("lo:Q", title="Projection, 80% range, and last-10 average"), x2="hi:Q",
+                x=alt.X("lo:Q", title=None), x2="hi:Q",
                 tooltip=[alt.Tooltip("lo:Q", title="Range low", format=".0f"),
                          alt.Tooltip("hi:Q", title="Range high", format=".0f")])
             + base.mark_tick(color=ORANGE, thickness=3, size=22).encode(
@@ -90,7 +129,8 @@ with tab_next:
                 x="projection:Q", tooltip=[alt.Tooltip("projection:Q", title="Projection", format=".1f")])
         )
         st.altair_chart(style(chart, height=200), width="stretch")
-        st.caption("Blue dot: projection · light bar: 80% range · orange tick: last-10 average")
+        st.caption("Blue dot: projection · light bar: likely range (8 times out of 10) · orange tick: "
+                   "last-10-game average")
 
 # ------------------------------------------------------------ game log
 with tab_log:
@@ -116,10 +156,12 @@ with tab_log:
     )
     st.altair_chart(style(chart, height=320), width="stretch")
     st.caption(f"Grey dots: single games · blue line: {window}-game rolling average")
-    show = view[["game_date", "opponent", "venue", "minutes", "pts", "reb", "ast", "fg3m"]].iloc[::-1]
+    show = view[["game_date", "opponent", "venue", "minutes", "pts", "reb", "ast", "fg3m"]].iloc[::-1].copy()
+    show["opponent"] = show["opponent"].map(team_name)
     st.dataframe(show, hide_index=True, width="stretch",
-                 column_config={"game_date": st.column_config.DateColumn("Date"),
-                                "minutes": st.column_config.NumberColumn("MIN", format="%.1f")})
+                 column_config={"game_date": st.column_config.DateColumn("Date"), "opponent": "Opponent",
+                                "venue": "Venue", "minutes": st.column_config.NumberColumn("MIN", format="%.0f"),
+                                "pts": "PTS", "reb": "REB", "ast": "AST", "fg3m": "3PM"})
 
 # ------------------------------------------------------------ splits
 with tab_splits:
@@ -141,9 +183,10 @@ with tab_splits:
     c2.markdown("**By rest**")
     c2.dataframe(summary(split_log.dropna(subset=["Rest"]), "Rest"), width="stretch")
     st.markdown("**By season**")
-    st.dataframe(summary(split_log, "season"), width="stretch")
+    st.dataframe(summary(split_log, "season").rename_axis("Season"), width="stretch")
     st.markdown(f"**Against each opponent** (sorted by {label.lower()})")
-    vs = summary(split_log, "opponent").sort_values(label, ascending=False)
+    vs = summary(split_log.assign(Opponent=split_log["opponent"].map(team_name)), "Opponent").sort_values(
+        label, ascending=False)
     st.dataframe(vs, width="stretch")
 
 # ------------------------------------------------------------ predicted vs actual
@@ -151,21 +194,21 @@ with tab_track:
     preds = report(f"{stat}/test_predictions.csv")
     summary_df = report("player_summary.csv")
     if preds is None or summary_df is None:
-        st.info("Run `hba train` to generate test-season predictions.")
+        st.info("Train the player models on the Data page to see this.")
     else:
         best = summary_df.set_index("target").loc[stat, "best_model"]
         mine = preds[preds["player_id"] == player_id].sort_values("game_date")
         if mine.empty:
-            st.info("No test-season games for this player.")
+            st.info("No games this season yet.")
         else:
             inside = ((mine[stat] >= mine[f"lo_{best}"]) & (mine[stat] <= mine[f"hi_{best}"])).mean()
             mae = (mine[stat] - mine[f"pred_{best}"]).abs().mean()
             base_mae = (mine[stat] - mine["pred_baseline_last5"]).abs().mean()
             c = st.columns(3)
-            c[0].metric("Average miss (MAE)", f"{mae:.2f}")
-            c[1].metric("Baseline average miss", f"{base_mae:.2f}", f"{mae - base_mae:+.2f}",
+            c[0].metric("Average miss", f"{mae:.1f}", help=f"How far off the projection was, on average, in {label.lower()}.")
+            c[1].metric("Average miss of a simple 5-game average", f"{base_mae:.1f}", f"{mae - base_mae:+.1f}",
                         delta_color="inverse")
-            c[2].metric("Inside 80% range", f"{inside:.0%}")
+            c[2].metric("Landed inside the likely range", f"{inside:.0%}", help="The target is about 80%.")
             long = pd.concat([
                 mine[["game_date", "opponent", stat]].rename(columns={stat: "value"}).assign(series="Actual"),
                 mine[["game_date", "opponent", f"pred_{best}"]].rename(columns={f"pred_{best}": "value"})
@@ -179,4 +222,5 @@ with tab_track:
                 tooltip=[alt.Tooltip("game_date:T", title="Date"), alt.Tooltip("opponent:N", title="Opponent"),
                          alt.Tooltip("series:N", title="Series"), alt.Tooltip("value:Q", title=label, format=".1f")])
             st.altair_chart(style(band + lines, height=320), width="stretch")
-            st.caption(f"Test season, model: {best}. Shaded band: 80% range.")
+            st.caption(f"This season's games, predicted before each tip-off by the {MODEL_NAMES.get(best, best).lower()}. "
+                       "Shaded band: likely range.")

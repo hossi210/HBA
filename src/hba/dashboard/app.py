@@ -10,12 +10,19 @@ st.set_page_config(page_title="HBA · Hossi's Basketball Analytics", page_icon="
 views = Path(__file__).parent / "views"
 nav = st.navigation(
     {
-        "Predict": [
-            st.Page(views / "games.py", title="Games", icon=":material/scoreboard:", default=True),
+        "": [
+            st.Page(views / "today.py", title="Games", icon=":material/scoreboard:", default=True),
+            st.Page(views / "game.py", title="Game", url_path="game", visibility="hidden"),
+            st.Page(views / "teams.py", title="Teams", url_path="teams", icon=":material/groups:"),
             st.Page(views / "players.py", title="Players", url_path="players", icon=":material/person:"),
+            st.Page(views / "injuries.py", title="Injury report", url_path="injuries",
+                    icon=":material/personal_injury:"),
         ],
-        "Evaluate": [st.Page(views / "performance.py", title="Model performance", url_path="performance", icon=":material/insights:")],
-        "Manage": [st.Page(views / "data.py", title="Data & models", url_path="data", icon=":material/database:")],
+        "About the predictions": [
+            st.Page(views / "performance.py", title="How accurate is it?", url_path="accuracy",
+                    icon=":material/insights:"),
+            st.Page(views / "data.py", title="Data & updates", url_path="data", icon=":material/database:"),
+        ],
     }
 )
 st.sidebar.caption("HBA · Hossi's Basketball Analytics")

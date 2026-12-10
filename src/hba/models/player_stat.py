@@ -40,7 +40,9 @@ ROLE_LABELS = ["bench (<8)", "rotation (8-15)", "starter (15-22)", "star (22+)"]
 
 
 def player_role(frame: pd.DataFrame) -> pd.Series:
-    return pd.cut(frame["pts_last_10"], ROLE_BINS, labels=ROLE_LABELS)
+    """Role by recent scoring; players with under 10 games use their last-5 average."""
+    recent = frame["pts_last_10"].fillna(frame["pts_last_5"])
+    return pd.cut(recent, ROLE_BINS, labels=ROLE_LABELS)
 
 
 @dataclass

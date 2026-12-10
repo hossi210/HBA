@@ -1,5 +1,6 @@
 """Command-line entry point: ``uv run hba <command>``.
 
+    hba sync                        # update everything from ESPN (real teams, players, schedule, injuries)
     hba synth                       # generate synthetic logs (offline dev)
     hba ingest path/to/logs.csv     # normalize a downloaded CSV (e.g. Hugging Face dataset)
     hba fetch 2023-24 2024-25       # pull logs from NBA.com via nba_api
@@ -30,7 +31,7 @@ pd.set_option("display.max_columns", 30)
 def _load_games() -> pd.DataFrame:
     if not GAMES_FILE.exists():
         raise SystemExit(f"No data at {GAMES_FILE}. Run `hba ingest`, `hba fetch` or `hba synth` first.")
-    return pd.read_csv(GAMES_FILE, parse_dates=["game_date"])
+    return pd.read_csv(GAMES_FILE, parse_dates=["game_date"], dtype={"game_id": str})
 
 
 def _save_games(df: pd.DataFrame) -> None:
@@ -38,6 +39,13 @@ def _save_games(df: pd.DataFrame) -> None:
     df.to_csv(GAMES_FILE, index=False)
     print(f"Saved {len(df):,} player-games, {df['player_id'].nunique():,} players, "
           f"seasons {', '.join(sorted(df['season'].unique()))} -> {GAMES_FILE}")
+
+
+def cmd_sync(args) -> None:
+    from hba.data.sync import sync
+
+    result = sync(seasons=args.seasons, injuries_only=args.injuries_only)
+    print("Done:", ", ".join(f"{k.replace('_', ' ')} {v:,}" for k, v in result.items()))
 
 
 def cmd_synth(args) -> None:
@@ -218,6 +226,11 @@ def cmd_dashboard(args) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(prog="hba", description="HBA — Hossi's Basketball Analytics")
     sub = parser.add_subparsers(required=True)
+
+    p = sub.add_parser("sync", help="update teams, schedule, rosters, injuries and box scores from ESPN")
+    p.add_argument("--seasons", type=int, default=2, help="current season plus previous ones (default 2)")
+    p.add_argument("--injuries-only", action="store_true", help="just refresh the injury report (seconds)")
+    p.set_defaults(func=cmd_sync)
 
     p = sub.add_parser("synth", help="generate synthetic game logs")
     p.add_argument("--seasons", type=int, default=3)

@@ -34,7 +34,7 @@ def _pipe(estimator):
 
 
 def make_win_model():
-    return _pipe(LogisticRegression(C=0.5, max_iter=1000))
+    return _pipe(LogisticRegression(C=0.01, max_iter=1000))  # strong shrinkage: real data is noisy
 
 
 def make_margin_model():
